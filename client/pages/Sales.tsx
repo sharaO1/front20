@@ -264,8 +264,10 @@ export default function Sales() {
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [dateFilter, setDateFilter] = useState("all");
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
+  const [startDate, setStartDate] = useState(""); // applied values
+  const [endDate, setEndDate] = useState(""); // applied values
+  const [tempStartDate, setTempStartDate] = useState(""); // editing values
+  const [tempEndDate, setTempEndDate] = useState(""); // editing values
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [isViewDialogOpen, setIsViewDialogOpen] = useState(false);
   const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
@@ -447,7 +449,7 @@ export default function Sales() {
       "discountAmount",
       "total",
     ];
-    const rows = filteredInvoices.map((inv) => ({
+    const rows = sortedInvoices.map((inv) => ({
       invoiceNumber: inv.invoiceNumber,
       date: new Date(inv.date).toISOString(),
       clientName: inv.clientName,
@@ -657,34 +659,82 @@ export default function Sales() {
           ? `${t("sales.last_month")} (${dateStr})`
           : `${t("finance.last_12_months", "Last 12 Months")} (${dateStr})`;
 
-    // Show ONLY Paid invoices and Borrow records (do not include others)
-    const visible = data.filter((inv) => inv.status === "paid" || !!inv.borrow);
-    const totals = visible.reduce(
+    // Include all invoices for the report (no status filtering)
+    const sorted = data
+      .slice()
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+    const totals = sorted.reduce(
       (acc, inv) => {
-        acc.subtotal += inv.subtotal;
-        acc.tax += inv.taxAmount;
-        acc.discount += inv.discountAmount;
-        acc.total += inv.total;
+        acc.subtotal += Number(inv.subtotal) || 0;
+        acc.tax += Number(inv.taxAmount) || 0;
+        acc.discount += Number(inv.discountAmount) || 0;
+        acc.total += Number(inv.total) || 0;
         return acc;
       },
       { subtotal: 0, tax: 0, discount: 0, total: 0 },
     );
 
-    const rows = visible
-      .slice()
-      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-      .map(
-        (inv) => `<tr>
+    const PAGE_SIZE = 40; // auto-split into multiple printed pages
+    const pages: Invoice[][] = [];
+    for (let i = 0; i < sorted.length; i += PAGE_SIZE) {
+      pages.push(sorted.slice(i, i + PAGE_SIZE));
+    }
+
+    const renderRows = (items: Invoice[]) =>
+      items
+        .map(
+          (inv) => `<tr>
           <td>${inv.invoiceNumber}</td>
           <td>${inv.clientName}</td>
           <td>${formatDateTime(inv.date)}</td>
           <td class="right">${formatCurrency(inv.total)}</td>
           <td><span class="badge">${inv.borrow ? t("finance.borrow", "Borrow") : t(`status.${inv.status}`)}</span></td>
         </tr>`,
+        )
+        .join("");
+
+    const totalPages = pages.length;
+    const tables = pages
+      .map(
+        (group, idx) => `
+        ${idx > 0 ? '<div class="page-break"></div>' : ""}
+        <div class="page-head">
+          <div><strong>${t("navigation.sales")} — ${t("dashboard.recent_activity", "Recent Activity")}</strong></div>
+          <div class="meta-small">${t("common.date")}: ${periodLabel} • ${t("sales.report.generated_on", "Generated on")}: ${formatDateTime(new Date())} • ${t("common.page", { defaultValue: "Page" })} ${idx + 1}/${totalPages}</div>
+        </div>
+        <div class="section">
+          <table>
+            <thead>
+              <tr>
+                <th>${t("sales.invoice_number")}</th>
+                <th>${t("clients.client", "Client")}</th>
+                <th>${t("common.date")}</th>
+                <th class="right">${t("common.amount")}</th>
+                <th>${t("common.status")}</th>
+              </tr>
+            </thead>
+            <tbody>${renderRows(group) || `<tr><td colspan="5" class="muted">${t("clients.no_products", "No data")}</td></tr>`}</tbody>
+          </table>
+        </div>`,
       )
       .join("");
 
     return `
+      <style>
+        body{font-family:Inter,Arial,sans-serif}
+        @media print{ .page-break{ page-break-before: always; } thead{display:table-header-group} tfoot{display:table-footer-group} }
+        .page-head{display:flex;justify-content:space-between;align-items:flex-end;margin:8px 0 6px;border-bottom:1px solid #e5e7eb;padding-bottom:6px}
+        .page-head .meta-small{color:#64748b;font-size:12px}
+        table{border-collapse:collapse;width:100%}
+        th,td{border-bottom:1px solid #e5e7eb;padding:10px 12px;text-align:left;font-size:12px}
+        tbody tr:nth-child(even){background:#f8fafc}
+        th:nth-child(1){width:18%}
+        th:nth-child(2){width:32%}
+        th:nth-child(3){width:22%}
+        th:nth-child(4){width:14%}
+        th:nth-child(5){width:14%}
+      </style>
       <div class="container">
         <div class="card">
           <div class="header">
@@ -701,7 +751,7 @@ export default function Sales() {
               <div>
                 <h3>${t("dashboard.kpi_at_glance", "KPI at a glance")}</h3>
                 <div class="totals">
-                  <div class="row"><span>${t("sales.total_invoices")}</span><span class="right">${visible.length}</span></div>
+                  <div class="row"><span>${t("sales.total_invoices")}</span><span class="right">${sorted.length}</span></div>
                   <div class="row"><span>${t("sales.total_revenue")}</span><span class="right">${formatCurrency(totals.total)}</span></div>
                   <div class="row"><span>${t("sales.subtotal")}</span><span class="right">${formatCurrency(totals.subtotal)}</span></div>
                   <div class="row"><span>${t("sales.tax")}</span><span class="right">${formatCurrency(totals.tax)}</span></div>
@@ -710,43 +760,7 @@ export default function Sales() {
               </div>
             </div>
           </div>
-          <div class="section">
-            <h3>${t("dashboard.recent_activity", "Recent Activity")}</h3>
-            <table>
-              <thead>
-                <tr>
-                  <th>${t("sales.invoice_number")}</th>
-                  <th>${t("clients.client", "Client")}</th>
-                  <th>${t("common.date")}</th>
-                  <th class="right">${t("common.amount")}</th>
-                  <th>${t("common.status")}</th>
-                </tr>
-              </thead>
-              <tbody>${rows || `<tr><td colspan="5" class="muted">${t("clients.no_products", "No data")}</td></tr>`}</tbody>
-              <tfoot>
-                <tr>
-                  <td colspan="3" class="right">${t("sales.subtotal")}</td>
-                  <td class="right">${formatCurrency(totals.subtotal)}</td>
-                  <td></td>
-                </tr>
-                <tr>
-                  <td colspan="3" class="right">${t("sales.tax")}</td>
-                  <td class="right">${formatCurrency(totals.tax)}</td>
-                  <td></td>
-                </tr>
-                <tr>
-                  <td colspan="3" class="right">${t("sales.discount")}</td>
-                  <td class="right">-${formatCurrency(totals.discount)}</td>
-                  <td></td>
-                </tr>
-                <tr>
-                  <td colspan="3" class="right">${t("common.total").toUpperCase()}</td>
-                  <td class="right">${formatCurrency(totals.total)}</td>
-                  <td></td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
+          ${tables}
           <div class="footer">${t("sales.report.generated_on", "Generated on")}: ${formatDateTime(new Date())}</div>
         </div>
       </div>
@@ -754,52 +768,90 @@ export default function Sales() {
   };
 
   const handleExportPDF = () => {
-    let data = filteredInvoices;
-
     const now = new Date();
-    const isSameLocalDay = (a: Date, b: Date) =>
-      a.getFullYear() === b.getFullYear() &&
-      a.getMonth() === b.getMonth() &&
-      a.getDate() === b.getDate();
 
-    const lastMonthRef = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const lastMonthYear = lastMonthRef.getFullYear();
-    const lastMonthIndex = lastMonthRef.getMonth(); // 0-11
-    const lastYear = now.getFullYear() - 1;
+    const startOfDay = (d: Date) =>
+      new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
+    const endOfDay = (d: Date) =>
+      new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
 
-    if (pdfPeriod === "today") {
-      data = data.filter((i) => isSameLocalDay(new Date(i.date), now));
-    } else if (pdfPeriod === "last_month") {
-      data = data.filter((i) => {
-        const d = new Date(i.date);
-        return (
-          d.getFullYear() === lastMonthYear && d.getMonth() === lastMonthIndex
+    const getPeriodRange = (
+      period: "today" | "last_month" | "last_year",
+    ): { start: Date; end: Date; label: string } => {
+      if (period === "today") {
+        const start = startOfDay(now);
+        const end = endOfDay(now);
+        const label = new Intl.DateTimeFormat(i18n.language || "en", {
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(now);
+        return { start, end, label };
+      }
+
+      if (period === "last_month") {
+        const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        const start = new Date(
+          lastMonth.getFullYear(),
+          lastMonth.getMonth(),
+          1,
+          0,
+          0,
+          0,
+          0,
         );
-      });
-    } else if (pdfPeriod === "last_year") {
-      const start = new Date(now);
-      start.setFullYear(now.getFullYear() - 1);
-      data = data.filter((i) => {
-        const d = new Date(i.date);
-        return d >= start && d <= now;
-      });
-    }
+        const end = new Date(
+          lastMonth.getFullYear(),
+          lastMonth.getMonth() + 1,
+          0,
+          23,
+          59,
+          59,
+          999,
+        );
+        const label = new Intl.DateTimeFormat(i18n.language || "en", {
+          year: "numeric",
+          month: "long",
+        }).format(lastMonth);
+        return { start, end, label };
+      }
 
-    const dateLabel =
-      pdfPeriod === "today"
-        ? new Intl.DateTimeFormat(i18n.language || "en", {
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-          }).format(now)
-        : pdfPeriod === "last_month"
-          ? new Intl.DateTimeFormat(i18n.language || "en", {
-              year: "numeric",
-              month: "long",
-            }).format(new Date(lastMonthYear, lastMonthIndex, 1))
-          : `${new Intl.DateTimeFormat(i18n.language || "en", { month: "short", year: "numeric" }).format(new Date(now.getFullYear() - 1, now.getMonth(), 1))} – ${new Intl.DateTimeFormat(i18n.language || "en", { month: "short", year: "numeric" }).format(new Date(now.getFullYear(), now.getMonth(), 1))}`;
+      // Last 12 months (rolling): from first day of the month 12 months ago to end of current month
+      const start = new Date(
+        now.getFullYear() - 1,
+        now.getMonth(),
+        1,
+        0,
+        0,
+        0,
+        0,
+      );
+      const end = new Date(
+        now.getFullYear(),
+        now.getMonth() + 1,
+        0,
+        23,
+        59,
+        59,
+        999,
+      );
+      const fmt = new Intl.DateTimeFormat(i18n.language || "en", {
+        month: "short",
+        year: "numeric",
+      });
+      const label = `${fmt.format(start)} – ${fmt.format(end)}`;
+      return { start, end, label };
+    };
 
-    const html = buildSalesReportHTML(pdfPeriod, dateLabel, data);
+    const { start, end, label } = getPeriodRange(pdfPeriod);
+
+    // Export should ignore table search/status filters; use full dataset
+    const data = invoices.filter((i) => {
+      const d = new Date(i.date);
+      return d >= start && d <= end;
+    });
+
+    const html = buildSalesReportHTML(pdfPeriod, label, data);
     openPrintWindow(html, `${t("navigation.sales")} ${t("common.export")} PDF`);
     closeExportLayers();
 
@@ -954,44 +1006,78 @@ export default function Sales() {
       const today = new Date();
 
       switch (dateFilter) {
-        case "today":
-          matchesDate = invoiceDate.toDateString() === today.toDateString();
-          break;
-        case "yesterday":
-          const yesterday = new Date(today);
-          yesterday.setDate(today.getDate() - 1);
-          matchesDate = invoiceDate.toDateString() === yesterday.toDateString();
-          break;
-        case "this_week":
-          const weekStart = new Date(today);
-          weekStart.setDate(today.getDate() - today.getDay());
-          matchesDate = invoiceDate >= weekStart && invoiceDate <= today;
-          break;
-        case "this_month":
+        case "today": {
           matchesDate =
+            invoiceDate.getFullYear() === today.getFullYear() &&
             invoiceDate.getMonth() === today.getMonth() &&
-            invoiceDate.getFullYear() === today.getFullYear();
+            invoiceDate.getDate() === today.getDate();
           break;
-        case "last_month":
-          const lastMonth = new Date(today);
-          lastMonth.setMonth(today.getMonth() - 1);
-          matchesDate =
-            invoiceDate.getMonth() === lastMonth.getMonth() &&
-            invoiceDate.getFullYear() === lastMonth.getFullYear();
+        }
+        case "last_week": {
+          const start = new Date(today);
+          start.setDate(today.getDate() - 7);
+          start.setHours(0, 0, 0, 0);
+          const end = new Date(today);
+          end.setHours(23, 59, 59, 999);
+          matchesDate = invoiceDate >= start && invoiceDate <= end;
           break;
-        case "custom":
+        }
+        case "last_month": {
+          const lastMonth = new Date(
+            today.getFullYear(),
+            today.getMonth() - 1,
+            1,
+          );
+          const start = new Date(
+            lastMonth.getFullYear(),
+            lastMonth.getMonth(),
+            1,
+          );
+          const end = new Date(
+            lastMonth.getFullYear(),
+            lastMonth.getMonth() + 1,
+            0,
+            23,
+            59,
+            59,
+            999,
+          );
+          matchesDate = invoiceDate >= start && invoiceDate <= end;
+          break;
+        }
+        case "last_year": {
+          const start = new Date(today);
+          start.setFullYear(today.getFullYear() - 1);
+          start.setHours(0, 0, 0, 0);
+          const end = new Date(today);
+          end.setHours(23, 59, 59, 999);
+          matchesDate = invoiceDate >= start && invoiceDate <= end;
+          break;
+        }
+        case "custom": {
           if (startDate && endDate) {
             const start = new Date(startDate);
             const end = new Date(endDate);
-            end.setHours(23, 59, 59, 999); // Include the entire end date
+            end.setHours(23, 59, 59, 999);
             matchesDate = invoiceDate >= start && invoiceDate <= end;
           }
           break;
+        }
       }
     }
 
     return matchesSearch && matchesStatus && matchesDate;
   });
+
+  const sortedInvoices = useMemo(
+    () =>
+      filteredInvoices
+        .slice()
+        .sort(
+          (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
+        ),
+    [filteredInvoices],
+  );
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -2743,7 +2829,16 @@ export default function Sales() {
                   </SelectItem>
                 </SelectContent>
               </Select>
-              <Select value={dateFilter} onValueChange={setDateFilter}>
+              <Select
+                value={dateFilter}
+                onValueChange={(v) => {
+                  setDateFilter(v);
+                  if (v !== "custom") {
+                    setTempStartDate("");
+                    setTempEndDate("");
+                  }
+                }}
+              >
                 <SelectTrigger className="w-full sm:w-[150px]">
                   <Calendar className="mr-2 h-4 w-4" />
                   <SelectValue placeholder={t("sales.date_range")} />
@@ -2751,17 +2846,14 @@ export default function Sales() {
                 <SelectContent>
                   <SelectItem value="all">{t("sales.all_dates")}</SelectItem>
                   <SelectItem value="today">{t("sales.today")}</SelectItem>
-                  <SelectItem value="yesterday">
-                    {t("sales.yesterday")}
-                  </SelectItem>
-                  <SelectItem value="this_week">
-                    {t("sales.this_week")}
-                  </SelectItem>
-                  <SelectItem value="this_month">
-                    {t("sales.this_month")}
+                  <SelectItem value="last_week">
+                    {t("sales.last_week")}
                   </SelectItem>
                   <SelectItem value="last_month">
                     {t("sales.last_month")}
+                  </SelectItem>
+                  <SelectItem value="last_year">
+                    {t("sales.last_year")}
                   </SelectItem>
                   <SelectItem value="custom">
                     {t("sales.custom_range")}
@@ -2772,7 +2864,7 @@ export default function Sales() {
 
             {/* Custom Date Range */}
             {dateFilter === "custom" && (
-              <div className="flex gap-4 items-center p-4 bg-muted rounded-lg">
+              <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 sm:items-center p-4 bg-muted rounded-lg">
                 <div className="flex items-center gap-2">
                   <Label htmlFor="startDate" className="text-sm font-medium">
                     {t("sales.from")}:
@@ -2780,9 +2872,9 @@ export default function Sales() {
                   <Input
                     id="startDate"
                     type="date"
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className="w-auto"
+                    value={tempStartDate}
+                    onChange={(e) => setTempStartDate(e.target.value)}
+                    className="w-full sm:w-auto"
                   />
                 </div>
                 <div className="flex items-center gap-2">
@@ -2792,22 +2884,49 @@ export default function Sales() {
                   <Input
                     id="endDate"
                     type="date"
-                    value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className="w-auto"
+                    value={tempEndDate}
+                    onChange={(e) => setTempEndDate(e.target.value)}
+                    className="w-full sm:w-auto"
                   />
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setDateFilter("all");
-                    setStartDate("");
-                    setEndDate("");
-                  }}
-                >
-                  {t("common.clear")}
-                </Button>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      if (!tempStartDate || !tempEndDate) return;
+                      const s = new Date(tempStartDate);
+                      const e = new Date(tempEndDate);
+                      if (s > e) {
+                        toast({
+                          title: t("common.error", { defaultValue: "Error" }),
+                          description: t("warehouse.invalid_date_range", {
+                            defaultValue: "Invalid date range",
+                          }),
+                          variant: "destructive",
+                        });
+                        return;
+                      }
+                      setStartDate(tempStartDate);
+                      setEndDate(tempEndDate);
+                    }}
+                    disabled={!tempStartDate || !tempEndDate}
+                  >
+                    {t("common.apply")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setDateFilter("all");
+                      setStartDate("");
+                      setEndDate("");
+                      setTempStartDate("");
+                      setTempEndDate("");
+                    }}
+                  >
+                    {t("common.clear")}
+                  </Button>
+                </div>
               </div>
             )}
 
@@ -2850,7 +2969,7 @@ export default function Sales() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredInvoices.map((invoice) => (
+                {sortedInvoices.map((invoice) => (
                   <TableRow key={invoice.id}>
                     <TableCell className="font-medium">
                       {invoice.invoiceNumber}
@@ -2995,7 +3114,7 @@ export default function Sales() {
           </div>
 
           <div className="md:hidden space-y-3">
-            {filteredInvoices.map((invoice) => (
+            {sortedInvoices.map((invoice) => (
               <div
                 key={invoice.id}
                 className="rounded-xl border p-4 bg-card shadow-business"
